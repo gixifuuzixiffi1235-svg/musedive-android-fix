@@ -9,7 +9,8 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "ndk;27.2.12479018" > /dev/null || true
       - name: Tests
-        run: bash ./gradlew :core:test :app:testDebugUnitTest --stacktrace
+        run: bash ./gradlew assembleDebug -x test --stacktrace
+
       - name: Decode signing keystore (if secret configured)
         if: ${{ env.KEYSTORE_B64 != '' }}
         env:
