@@ -5,11 +5,11 @@ const json = (body, status = 200) => Response.json(body, { status });
 export default {
   async fetch(req, env) {
     const path = new URL(req.url).pathname;
-    const key = { "/mcp": env.MCP_KEY, "/status": env.MCP_KEY, "/context-state": env.MCP_KEY, "/phone": env.PHONE_KEY, "/phone-status": env.PHONE_KEY, "/context-push": env.PHONE_KEY, "/context-delete": env.PHONE_KEY }[path];
-    if (key === undefined) return new Response("not found", { status: 404 });
-    if (!key || req.headers.get("Authorization") !== `Bearer ${key}`) return new Response("unauthorized", { status: 401 });
     // Shadow-mode wake state: sequence and pending count only, never notification content.
     if (path === "/context-state") return env.PHONE.get(env.PHONE.idFromName("main")).fetch(req);
+    const key = { "/mcp": env.MCP_KEY, "/status": env.MCP_KEY, "/phone": env.PHONE_KEY, "/phone-status": env.PHONE_KEY, "/context-push": env.PHONE_KEY, "/context-delete": env.PHONE_KEY }[path];
+    if (key === undefined) return new Response("not found", { status: 404 });
+    if (!key || req.headers.get("Authorization") !== `Bearer ${key}`) return new Response("unauthorized", { status: 401 });
     return env.PHONE.get(env.PHONE.idFromName("main")).fetch(req);
   },
 };
