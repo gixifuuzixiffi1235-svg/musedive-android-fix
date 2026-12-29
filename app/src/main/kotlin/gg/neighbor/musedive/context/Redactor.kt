@@ -26,13 +26,13 @@ object Redactor {
     )
     // Password values stated in text: "password: hunter2", "كلمة السر هي ...".
     private val password = Regex(
-        """(?i)(password|passwd|كلمة السر|كلمة المرور|الباسورد)\s*(?:is|:|=|هي)?\s*(\S+)"""
+        """(?i)(password|passwd|密码|口令|كلمة السر|كلمة المرور|الباسورد)\s*(?:is|:|=|是|为|هي)?\s*(\S+)"""
     )
 
     // Any message that talks about a code or a password loses every 4-10 digit run,
     // wherever the digits sit ("123456 is your Google verification code", "G-482913").
     private val secretCue = Regex(
-        """(?i)otp|code|passcode|password|passwd|\bpin\b|verif|one[- ]time|رمز|كود|تحقق|تفعيل|تأكيد|الرقم السري|كلمة السر|كلمة المرور|الباسورد"""
+        """(?i)otp|code|passcode|password|passwd|\bpin\b|verif|one[- ]time|验证码|校验码|动态码|登录码|确认码|安全码|支付密码|密码|口令|رمز|كود|تحقق|تفعيل|تأكيد|الرقم السري|كلمة السر|كلمة المرور|الباسورد"""
     )
     private val codeDigits = Regex("""(?<!\d)\d(?:[ -]?\d){3,9}(?!\d)""")
 
@@ -40,12 +40,27 @@ object Redactor {
         "bank", "wallet", "vodafone cash", "instapay", "fawry", "paymob", "aman", "masary",
         "qnb", "cib", "hsbc", "nbe", "banque", "orange cash", "etisalat cash", "we pay",
         "بنك", "محفظة", "فودافون كاش", "انستاباي", "فوري", "أورانج كاش", "اتصالات كاش",
+        "alipay", "支付宝", "微信支付", "云闪付", "unionpay", "银行", "信用卡", "借记卡",
+        "账户余额", "交易提醒", "收款到账", "付款成功", "转账成功", "红包到账",
     )
 
     private val authHints = listOf(
         "authenticator", "authy", "1password", "bitwarden", "lastpass", "keepass",
         "google authenticator", "microsoft authenticator", "password manager",
+        "身份验证器", "动态口令", "密码管理器",
     )
+
+    private val dropHints = listOf(
+        "验证码", "校验码", "动态码", "登录码", "确认码", "安全码", "支付密码",
+        "支付宝", "微信支付", "云闪付", "银行", "信用卡", "借记卡", "账户余额",
+        "交易提醒", "收款到账", "付款成功", "转账成功", "红包到账", "身份验证器",
+    )
+
+    /** Shadow mode drops sensitive notifications entirely instead of storing a redacted copy. */
+    fun shouldDropNotification(packageName: String?, title: String?, body: String?): Boolean {
+        val hay = listOfNotNull(packageName, title, body).joinToString(" ").lowercase()
+        return dropHints.any { it.lowercase() in hay } || isSensitive(packageName, title)
+    }
 
     /** Banking/wallet/auth apps: excluded from collection entirely, by default. */
     fun isSensitive(packageName: String?, title: String?): Boolean {
