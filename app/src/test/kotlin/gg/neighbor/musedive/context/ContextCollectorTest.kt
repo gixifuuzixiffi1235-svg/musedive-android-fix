@@ -40,6 +40,14 @@ class RedactorTest {
         assertFalse(Redactor.isSensitive("com.whatsapp", "أحمد"))
     }
 
+    @Test fun chineseSensitiveNotificationsAreDropped() {
+        assertTrue(Redactor.shouldDropNotification("com.tencent.mm", "微信支付", "收款到账 100 元"))
+        assertTrue(Redactor.shouldDropNotification("com.tencent.mm", "姐姐", "验证码是 123456"))
+        assertTrue(Redactor.shouldDropNotification("com.eg.android.AlipayGphone", "支付宝", "付款成功"))
+        assertFalse(Redactor.shouldDropNotification("com.tencent.mm", "姐姐", "晚上一起吃饭吗"))
+        assertEquals("验证码是 [redacted]", Redactor.scrub("验证码是 123456"))
+    }
+
     @Test fun passwordsAreRemoved() {
         assertEquals("password: [redacted]", Redactor.scrub("password: hunter2"))
         assertEquals("كلمة السر هي [redacted]", Redactor.scrub("كلمة السر هي abc123"))
