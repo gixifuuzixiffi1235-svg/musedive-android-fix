@@ -17,7 +17,7 @@ object ContextPrefs {
     const val FOREGROUND = "src_foreground"
     const val STATE = "src_state"
     private const val OPT_IN = "opt_in_v2"
-    private const val UPLOAD = "upload_enabled"
+    private const val UPLOAD = "upload_enabled"      /** Shadow-mode notification allowlist. Other apps are never recorded as notifications. */; val notificationAllowlist: Set<String> = setOf("com.tencent.mm")
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences("context", Context.MODE_PRIVATE)
