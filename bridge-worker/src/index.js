@@ -5,9 +5,11 @@ const json = (body, status = 200) => Response.json(body, { status });
 export default {
   async fetch(req, env) {
     const path = new URL(req.url).pathname;
-    const key = { "/mcp": env.MCP_KEY, "/status": env.MCP_KEY, "/phone": env.PHONE_KEY, "/phone-status": env.PHONE_KEY, "/context-push": env.PHONE_KEY, "/context-delete": env.PHONE_KEY }[path];
+    const key = { "/mcp": env.MCP_KEY, "/status": env.MCP_KEY, "/context-state": env.MCP_KEY, "/phone": env.PHONE_KEY, "/phone-status": env.PHONE_KEY, "/context-push": env.PHONE_KEY, "/context-delete": env.PHONE_KEY }[path];
     if (key === undefined) return new Response("not found", { status: 404 });
     if (!key || req.headers.get("Authorization") !== `Bearer ${key}`) return new Response("unauthorized", { status: 401 });
+    // Shadow-mode wake state: sequence and pending count only, never notification content.
+    if (path === "/context-state") return env.PHONE.get(env.PHONE.idFromName("main")).fetch(req);
     return env.PHONE.get(env.PHONE.idFromName("main")).fetch(req);
   },
 };
@@ -25,6 +27,11 @@ export class Phone extends DurableObject {
       const [client, server] = Object.values(new WebSocketPair());
       this.ctx.acceptWebSocket(server);
       return new Response(null, { status: 101, webSocket: client });
+    }
+    if (path === "/context-state") {
+      if (req.method !== "GET") return new Response(null, { status: 405 });
+      const state = this.contextState();
+      return Response.json(state, { headers: { "Cache-Control": "no-store" } });
     }
     if (path === "/status" || path === "/phone-status") {
       return json({ phone: !!this.socket(), tools: Object.keys((await this.ctx.storage.get("tools")) || {}).length, last: this.last, context_pending: this.contextPending() });
@@ -76,12 +83,20 @@ export class Phone extends DurableObject {
     }
   }
 
-  // 7-day retention is enforced on every push/pull/delete/status AND by a daily
-  // Durable Object alarm, so it holds even if no new batches ever arrive.
+  // Shadow mode keeps unacknowledged context for at most 72 hours. Cleanup runs on
+  // push/pull/delete/status and by a daily Durable Object alarm.
   contextCleanup() {
     this.contextTable();
     this.ctx.storage.sql.exec(
-      "DELETE FROM context_events WHERE ts < ?", Date.now() - 7 * 24 * 60 * 60 * 1000);
+      "DELETE FROM context_events WHERE ts < ?", Date.now() - 72 * 60 * 60 * 1000);
+  }
+
+  contextState() {
+    this.contextCleanup();
+    const row = this.ctx.storage.sql.exec(
+      "SELECT COALESCE(MAX(seq), 0) AS seq, COUNT(*) AS pending FROM context_events WHERE pulled = 0 AND type = 'notification'",
+    ).one();
+    return { seq: row.seq, pending: row.pending };
   }
 
   async ensureAlarm() {
@@ -109,6 +124,8 @@ export class Phone extends DurableObject {
     let stored = 0;
     for (const e of events.slice(0, 500)) {
       if (!e || typeof e.id !== "string" || typeof e.ts !== "number" || typeof e.type !== "string") continue;
+      // Defense in depth for shadow mode: only WeChat notifications enter the queue.
+      if (e.type === "notification" && e.pkg !== "com.tencent.mm") continue;
       const before = sql.exec("SELECT COUNT(*) AS n FROM context_events WHERE id = ?", e.id).one().n;
       sql.exec(
         "INSERT OR IGNORE INTO context_events(id, ts, type, pkg, title, body, extra, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -158,7 +175,7 @@ export class Phone extends DurableObject {
     this.contextCleanup();
     const watermark = Number.isFinite(args.watermark) ? Math.max(0, Math.floor(args.watermark)) : 0;
     this.ctx.storage.sql.exec(
-      "UPDATE context_events SET pulled = 1, leased_until = 0 WHERE pulled = 0 AND seq <= ?", watermark);
+      "UPDATE context_events SET pulled = 1, leased_until = 0, title = NULL, body = NULL, extra = NULL WHERE pulled = 0 AND seq <= ?", watermark);
     return { ok: true, watermark, pending: this.contextPending() };
   }
 
@@ -171,7 +188,7 @@ export class Phone extends DurableObject {
     }));
     phoneTools.push({
       name: "context_pull",
-      description: "Pull collected owner-context events (notifications, app usage, foreground app, device state) uploaded hourly by MuseDive's Context Collector, only while the owner opted in. Pass since=<last watermark> (0 first time); returns events, the new watermark, and pending count. Events are leased for 10 minutes, not marked pulled: call context_ack with the watermark after receiving them, or they will be served again. Works while the phone is offline.",
+      description: "Pull collected owner-context events (notifications, app usage, foreground app, device state) uploaded promptly for allowlisted notifications and hourly for other context by MuseDive's Context Collector, only while the owner opted in. Pass since=<last watermark> (0 first time); returns events, the new watermark, and pending count. Events are leased for 10 minutes, not marked pulled: call context_ack with the watermark after receiving them, or they will be served again. Works while the phone is offline.",
       inputSchema: {
         type: "object",
         properties: {
