@@ -25,6 +25,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.workDataOf
 import androidx.work.WorkerParameters
 import gg.neighbor.musedive.bridge.SecureKeyStore
 import java.util.concurrent.TimeUnit
@@ -57,15 +58,38 @@ object ContextCollector {
         ts: Long = System.currentTimeMillis(),
     ): Boolean {
         if (!ContextPrefs.collecting(context, source)) return false
+        // Shadow mode: notifications are allowlist-only and sensitive Chinese finance/auth
+        // notifications are dropped entirely before storage or upload.
+        if (type == "notification") {
+            if (pkg == null || pkg !in ContextPrefs.notificationAllowlist) return false
+            if (Redactor.shouldDropNotification(pkg, title, body)) return false
+        }
         // Blocked (Details) and banking/wallet/auth apps are excluded from ALL sources.
         if (pkg != null && (pkg in ContextPrefs.blockedPackages(context) ||
                 Redactor.isSensitive(pkg, title))
         ) return false
         val (t, b) = if (type == "notification") Redactor.scrubNotification(pkg, title, body)
         else Redactor.scrub(title) to Redactor.scrub(body)
-        return store(context).insert(
+        val stored = store(context).insert(
             ContextEvent(ts = ts, type = type, pkg = pkg, title = t, body = b, extra = extra)
         )
+        if (stored && type == "notification") enqueueImmediateUpload(context)
+        return stored
+    }
+
+    /** Notification events upload promptly; the hourly worker remains the retry/backstop path. */
+    fun enqueueImmediateUpload(context: Context) {
+        if (!ContextPrefs.uploadAllowed(context)) return
+        runCatching {
+            val request = OneTimeWorkRequestBuilder<ContextWorker>()
+                .setConstraints(
+                    Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
+                )
+                .setInputData(workDataOf("force_upload" to true))
+                .build()
+            WorkManager.getInstance(context.applicationContext)
+                .enqueueUniqueWork("context-collector-immediate", androidx.work.ExistingWorkPolicy.KEEP, request)
+        }
     }
 
     /** Hourly heartbeat via WorkManager: survives process death, retries with network. */
@@ -309,7 +333,8 @@ class ContextWorker(context: Context, params: WorkerParameters) :
         if (!ContextPrefs.optedIn(applicationContext)) return Result.success()
         runCatching { ContextCollector.usageSnapshot(applicationContext) }
         runCatching { ContextCollector.stateSnapshot(applicationContext) }
-        val status = runCatching { ContextCollector.upload(applicationContext) }
+        val force = inputData.getBoolean("force_upload", false)
+        val status = runCatching { ContextCollector.upload(applicationContext, force = force) }
             .getOrElse { "failed" }
         return if (status.startsWith("failed") || status.startsWith("worker HTTP")) {
             Result.retry()
